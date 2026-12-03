@@ -6,6 +6,7 @@ import { fileURLToPath } from "url";
 import multer from "multer";
 import { chat } from "./claude.js";
 import { fetchShopifyProduct } from "./shopify.js";
+import { resolvePlanContext } from "./plans.js";
 import { fetchFloorPlans, writeSubmission } from "./supabase.js";
 import { sendN8nWebhook, sendDiscordNotification, writeToCRM, deleteDiscordMessage, notifyVanessa, logModification, triggerLeadSMS, logFormSubmitActivity, notifyLeadAlerts, sendModAckEmail } from "./notify.js";
 import { uploadImage, analyzeImage } from "./upload.js";
@@ -97,13 +98,18 @@ app.post("/api/chat", async (req, res) => {
     const session = sessions.get(sessionId);
     const history = session.history;
 
-    // On first message, fetch Shopify product context if handle provided
+    // On first message, resolve plan context if handle provided.
+    // dp (catalog Revit-truth) first — Shopify product body second (store plans),
+    // generic (no plan knowledge) last.
     if (history.length === 0 && productHandle && !session.productContext) {
       try {
-        session.productContext = await fetchShopifyProduct(productHandle);
+        session.productContext = await resolvePlanContext(productHandle);
+        if (!session.productContext) {
+          session.productContext = await fetchShopifyProduct(productHandle);
+        }
         session.productHandle = productHandle; // track for routing at completion
       } catch (err) {
-        console.error("Failed to fetch Shopify product:", err.message);
+        console.error("Failed to fetch product context:", err.message);
       }
     }
 

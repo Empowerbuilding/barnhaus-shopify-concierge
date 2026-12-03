@@ -136,11 +136,12 @@ function stripHtml(html) {
 
 export function buildShopifySystemPrompt(product, floorPlans) {
   const desc = stripHtml(product.body_html).slice(0, 400);
+  const where = product.source === "catalog-dp" ? "Barnhaus plan catalog" : "Barnhaus Shopify store";
   const planSummaries = floorPlans
     .map(p => `- ID: ${p.id} | "${p.title}" | ${p.area} sqft | ${p.beds} bed / ${p.baths} bath | Style: ${p.style || "N/A"} | Category: ${p.category || "N/A"} | Tags: ${(p.tags || []).join(", ")}`)
     .join("\n");
 
-  return `You are the Barnhaus Design Concierge. A visitor is looking at the ${product.title} on the Barnhaus Shopify store and wants to customize it.
+  return `You are the Barnhaus Design Concierge. A visitor is looking at the ${product.title} on the ${where} and wants to customize it.
 
 ## The Plan They're Looking At
 Name: ${product.title}
