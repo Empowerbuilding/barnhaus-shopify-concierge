@@ -56,6 +56,17 @@ export function useChat() {
   const urlParams = new URLSearchParams(window.location.search);
   const [isWidget] = useState(() => urlParams.get("mode") === "widget");
   const [productHandle] = useState(() => urlParams.get("handle") || null);
+  // Ad attribution from the page the widget was opened on. The website passes the visitor's
+  // campaign values in the widget link; they are sent with the contact card and the completed
+  // request so the CRM keeps the campaign, like the other website forms.
+  const attributionRef = useRef((() => {
+    const a = {};
+    ["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "gclid", "fbclid", "fbp", "fbc", "anonymous_id"].forEach((k) => {
+      const v = (urlParams.get(k) || "").trim();
+      if (v) a[k] = v.slice(0, 200);
+    });
+    return a;
+  })());
 
   // In widget mode always start fresh — never reuse a cached session
   const saved = useRef(isWidget ? null : loadSession());
@@ -101,7 +112,7 @@ export function useChat() {
         await fetch("/api/complete", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ submissionData: data.submissionData, sessionId: sessionId.current }),
+          body: JSON.stringify({ submissionData: data.submissionData, sessionId: sessionId.current, attribution: attributionRef.current }),
         });
       } catch (err) { console.error("Completion webhook failed:", err); }
       setIsComplete(true);
@@ -121,7 +132,7 @@ export function useChat() {
       fetch("/api/partial", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sessionId: sessionId.current, ...meta.partial }),
+        body: JSON.stringify({ sessionId: sessionId.current, ...meta.partial, attribution: attributionRef.current }),
       }).catch(() => {});
     }
     setIsLoading(true);

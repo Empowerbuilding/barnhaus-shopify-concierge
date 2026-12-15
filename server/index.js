@@ -201,6 +201,8 @@ app.post("/api/complete", async (req, res) => {
 
     // Attach productHandle for routing — if session came from Shopify, tag it
     if (session?.productHandle) submissionData.productHandle = session.productHandle;
+    // Ad attribution: the contact card sends it first; keep it for the completed request
+    if (!submissionData.attribution && session?.attribution) submissionData.attribution = session.attribution;
 
     // Delete partial Discord message if it exists
     if (session?.partialDiscordMsgId) {
@@ -255,17 +257,18 @@ loadFloorPlans().then(() => {
 // Partial lead capture — fires when contact card is submitted
 app.post("/api/partial", async (req, res) => {
   try {
-    const { sessionId, name, email, phone } = req.body;
+    const { sessionId, name, email, phone, attribution } = req.body;
     if (!email) return res.json({ ok: false });
     const session = sessions.get(sessionId);
     if (session?.partialSaved) return res.json({ ok: true, skipped: true });
     if (session) session.partialSaved = true;
+    if (session && attribution) session.attribution = attribution;
     const [firstName, ...rest] = (name || "").trim().split(" ");
     const lastName = rest.join(" ") || "Unknown";
     const partialMsgId = await sendDiscordNotification({ name, email, phone, status: "partial" });
     if (session) session.partialDiscordMsgId = partialMsgId;
     writeSubmission({ first_name: firstName, last_name: lastName, name, email, phone, status: "partial" }).catch(e => console.error("Partial save err:", e));
-    writeToCRM({ first_name: firstName, last_name: lastName, email, phone }, { partial: true }).catch(e => console.error("Partial CRM err:", e));
+    writeToCRM({ first_name: firstName, last_name: lastName, email, phone }, { partial: true, attribution }).catch(e => console.error("Partial CRM err:", e));
     res.json({ ok: true });
   } catch (err) {
     console.error("Partial endpoint error:", err);

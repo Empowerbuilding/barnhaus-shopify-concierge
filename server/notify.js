@@ -22,10 +22,24 @@ export async function sendN8nWebhook(s) {
   } catch (err) { console.error("n8n webhook error:", err.message); }
 }
 
+// Ad attribution: the campaign values of the page the widget was opened on (the website passes
+// them in the widget link). Only these keys, each cut to 200 characters.
+const ATTRIBUTION_KEYS = ["utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term", "fbclid", "fbp", "fbc", "anonymous_id"];
+function pickAttribution(s, opts) {
+  const src = (opts && opts.attribution) || (s && s.attribution) || {};
+  const out = {};
+  for (const k of ATTRIBUTION_KEYS) {
+    const v = typeof src[k] === "string" ? src[k].trim() : "";
+    if (v) out[k] = v.slice(0, 200);
+  }
+  return out;
+}
+
 export async function writeToCRM(s, opts = {}) {
   // partial = contact-info capture step (mid-interview). Upsert the contact only —
   // no notes, no lifecycle changes. The full submission writes the single rich note.
   const partial = !!opts.partial;
+  const attribution = pickAttribution(s, opts);
   try {
     // Handle both s.name (full name) and s.first_name/s.last_name
     let firstName, lastName;
@@ -86,19 +100,24 @@ export async function writeToCRM(s, opts = {}) {
     if (matchedContact) {
       // Fetch full existing contact to preserve lead_source
       const existingFull = await fetch(
-        `${CRM_URL}/rest/v1/contacts?id=eq.${matchedContact.id}&select=id,lead_source,email`,
+        `${CRM_URL}/rest/v1/contacts?id=eq.${matchedContact.id}&select=id,lead_source,email,${ATTRIBUTION_KEYS.join(",")}`,
         { headers: { apikey: CRM_KEY, Authorization: `Bearer ${CRM_KEY}` } }
       ).then(r => r.json());
       const existingLeadSource = existingFull?.[0]?.lead_source;
       const existingEmail = existingFull?.[0]?.email;
+      // Keep the ad attribution this request brought for every field the contact has empty
+      const missingAttribution = {};
+      for (const k of ATTRIBUTION_KEYS) {
+        if (attribution[k] && !existingFull?.[0]?.[k]) missingAttribution[k] = attribution[k];
+      }
       // Partial (contact-info step): just backfill missing email, touch nothing else.
       // No note, no lifecycle change — the full submission handles all of that.
       if (partial) {
-        if (!existingEmail && email) {
+        if ((!existingEmail && email) || Object.keys(missingAttribution).length) {
           await fetch(`${CRM_URL}/rest/v1/contacts?id=eq.${matchedContact.id}`, {
             method: "PATCH",
             headers: { apikey: CRM_KEY, Authorization: `Bearer ${CRM_KEY}`, "Content-Type": "application/json", Prefer: "return=minimal" },
-            body: JSON.stringify({ email, updated_at: new Date().toISOString() }),
+            body: JSON.stringify({ ...(!existingEmail && email ? { email } : {}), ...missingAttribution, updated_at: new Date().toISOString() }),
           });
         }
         console.log("CRM: partial — matched existing contact, no writes", matchedContact.id);
@@ -108,6 +127,7 @@ export async function writeToCRM(s, opts = {}) {
       const updatePayload = { notes: noteLines, lifecycle_stage: "lead", client_type: "consumer", updated_at: new Date().toISOString() };
       if (!existingLeadSource) updatePayload.lead_source = "design_concierge";
       if (!existingEmail && email) updatePayload.email = email;
+      Object.assign(updatePayload, missingAttribution);
       // Update existing contact
       await fetch(`${CRM_URL}/rest/v1/contacts?id=eq.${matchedContact.id}`, {
         method: "PATCH",
@@ -133,6 +153,7 @@ export async function writeToCRM(s, opts = {}) {
               email,
               phone: s.phone || undefined,
               source: "shopify_store_modification",
+              ...attribution,
               // We write our own rich note below — tell the webhook not to duplicate it.
               // On full submissions we also log our own form_submit activity.
               skip_note: true,
@@ -177,6 +198,7 @@ export async function writeToCRM(s, opts = {}) {
           lead_source: "shopify_store_modification",
           lifecycle_stage: "lead",
           client_type: "consumer",
+          ...attribution,
           notes: noteLines,
           created_at: new Date().toISOString(),
           updated_at: new Date().toISOString(),
@@ -280,6 +302,7 @@ export async function logFormSubmitActivity(contactId, s) {
         title: "Submitted Shopify Modification Request form",
         metadata: {
           source: "shopify_store_modification",
+          ...pickAttribution(s),
           plan_handle: s.productHandle || null,
           summary: s.summary || null,
         },
